@@ -1,0 +1,328 @@
+--[[
+    ESP Script — Operation One
+    UI: Rayfield by ShiNxNi
+]]--
+
+-- load rayfield
+local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
+
+local Window = Rayfield:CreateWindow({
+    Name = "ESP",
+    LoadingTitle = "ESP",
+    LoadingSubtitle = "by you",
+    Theme = "Default",
+    DisableRayfieldPrompts = false,
+    DisableBuildWarnings = false,
+    ConfigurationSaving = {
+        Enabled = false,
+    },
+    KeySystem = false,
+})
+
+local Tab = Window:CreateTab("ESP", 4483362458)
+local Section = Tab:CreateSection("Visuals")
+
+--[[
+    runtime state (toggled by ui)
+]]--
+
+local ESP_BOXES     = true
+local ESP_SKELETONS = false
+local BOX_COLOR     = Color3.new(1, 1, 1)
+local SKEL_COLOR    = Color3.new(1, 1, 1)
+local LINE_THICKNESS = 1
+
+--[[
+    core esp setup
+]]--
+
+local cloneref_support = cloneref ~= nil
+local gethui_support   = gethui ~= nil
+
+local runservice = cloneref_support
+    and cloneref(game:GetService("RunService"))
+    or  game:GetService("RunService")
+
+local bones = {
+    { "torso", "head" },
+    { "torso", "shoulder1" }, { "torso", "shoulder2" },
+    { "shoulder1", "arm1" },  { "shoulder2", "arm2" },
+    { "torso", "hip1" },      { "torso", "hip2" },
+    { "hip1", "leg1" },       { "hip2", "leg2" },
+}
+
+local required_bones = {
+    "torso", "head",
+    "shoulder1", "shoulder2",
+    "arm1", "arm2",
+    "hip1", "hip2",
+    "leg1", "leg2",
+}
+
+local esp_list      = {}
+local skeleton_list = {}
+local viewmodels    = workspace:FindFirstChild("Viewmodels")
+local camera        = workspace.CurrentCamera
+
+workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+    camera = workspace.CurrentCamera
+end)
+
+-- teammate detection via workspace highlights
+local teammate_highlights = {}
+
+workspace.ChildAdded:Connect(function(c)
+    if c:IsA("Highlight") then teammate_highlights[c] = true end
+end)
+workspace.ChildRemoved:Connect(function(c)
+    if c:IsA("Highlight") then teammate_highlights[c] = nil end
+end)
+for _, c in ipairs(workspace:GetChildren()) do
+    if c:IsA("Highlight") then teammate_highlights[c] = true end
+end
+
+local function is_teammate(model)
+    for h in pairs(teammate_highlights) do
+        if h.Adornee == model then return true end
+    end
+    return false
+end
+
+local function is_valid(model)
+    if not model or not model.Parent then return false end
+    if model.Name == "LocalViewmodel" then return false end
+    if not viewmodels or model.Parent ~= viewmodels then return false end
+    local torso = model:FindFirstChild("torso")
+    return torso and torso:IsA("BasePart")
+end
+
+local function rand_str(len)
+    local chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    local t = {}
+    for i = 1, len do t[i] = chars:sub(math.random(1, #chars), math.random(1, #chars)) end
+    return table.concat(t)
+end
+
+-- dedicated screengui for box frames
+local screen_gui = Instance.new("ScreenGui")
+screen_gui.Name = rand_str(12)
+screen_gui.Parent = gethui_support and gethui() or game:GetService("CoreGui")
+
+--[[
+    skeleton helpers
+]]--
+
+local function remove_skeleton(character)
+    local data = skeleton_list[character]
+    if not data then return end
+    for _, line in ipairs(data.lines) do line:Remove() end
+    skeleton_list[character] = nil
+end
+
+local function create_skeleton(character)
+    if not character or skeleton_list[character] or not is_valid(character) then return end
+
+    local char_bones = {}
+    for _, name in ipairs(required_bones) do
+        local b = character:FindFirstChild(name)
+        if not b or not b:IsA("BasePart") then return end
+        char_bones[name] = b
+    end
+
+    local lines = {}
+    for i = 1, #bones do
+        local line       = Drawing.new("Line")
+        line.Visible     = false
+        line.Color       = SKEL_COLOR
+        line.Thickness   = LINE_THICKNESS
+        line.Transparency = 1
+        lines[i] = line
+    end
+
+    skeleton_list[character] = { lines = lines, bones = char_bones }
+end
+
+--[[
+    box helper
+]]--
+
+local function create_esp(character)
+    if not character or not is_valid(character) or esp_list[character] then return end
+
+    local folder = Instance.new("Folder", screen_gui)
+    local box    = Instance.new("Frame", folder)
+    local stroke = Instance.new("UIStroke", box)
+    box.BackgroundTransparency = 1
+    box.BorderSizePixel        = 0
+    stroke.Color               = BOX_COLOR
+    stroke.Thickness           = 1
+
+    esp_list[character] = { folder = folder, box = box, stroke = stroke }
+end
+
+--[[
+    render loop — identical logic to opone source
+]]--
+
+runservice.RenderStepped:Connect(function()
+    for character, data in pairs(esp_list) do
+        local box    = data.box
+        local folder = data.folder
+
+        if not character or not character.Parent or not is_valid(character) then
+            box.Visible = false
+            folder:Destroy()
+            esp_list[character] = nil
+            remove_skeleton(character)
+            continue
+        end
+
+        local torso = character:FindFirstChild("torso")
+        if not torso or torso.Transparency >= 1 or is_teammate(character) then
+            box.Visible = false
+            continue
+        end
+
+        local _, on_screen = camera:WorldToScreenPoint(torso.Position)
+
+        if on_screen and (camera.CFrame.Position - torso.Position).Magnitude <= 3571.4 then
+            if ESP_SKELETONS then
+                if not skeleton_list[character] then create_skeleton(character) end
+                local skel = skeleton_list[character]
+                if skel then
+                    local min_x, min_y =  math.huge,  math.huge
+                    local max_x, max_y = -math.huge, -math.huge
+
+                    for i, conn in ipairs(bones) do
+                        local b1 = skel.bones[conn[1]]
+                        local b2 = skel.bones[conn[2]]
+                        if b1 and b2 then
+                            local p1, on1 = camera:WorldToViewportPoint(b1.Position)
+                            local p2, on2 = camera:WorldToViewportPoint(b2.Position)
+                            local s1, son1 = camera:WorldToScreenPoint(b1.Position)
+                            local s2, son2 = camera:WorldToScreenPoint(b2.Position)
+
+                            if son1 then
+                                min_x = math.min(min_x, s1.X); max_x = math.max(max_x, s1.X)
+                                min_y = math.min(min_y, s1.Y); max_y = math.max(max_y, s1.Y)
+                            end
+                            if son2 then
+                                min_x = math.min(min_x, s2.X); max_x = math.max(max_x, s2.X)
+                                min_y = math.min(min_y, s2.Y); max_y = math.max(max_y, s2.Y)
+                            end
+
+                            if on1 and on2 then
+                                skel.lines[i].From    = Vector2.new(p1.X, p1.Y)
+                                skel.lines[i].To      = Vector2.new(p2.X, p2.Y)
+                                skel.lines[i].Visible = true
+                            else
+                                skel.lines[i].Visible = false
+                            end
+                        else
+                            skel.lines[i].Visible = false
+                        end
+                    end
+
+                    if ESP_BOXES and min_x ~= math.huge then
+                        local pad = 4
+                        box.Visible  = true
+                        box.Position = UDim2.fromOffset(min_x - pad, min_y - pad)
+                        box.Size     = UDim2.fromOffset(max_x - min_x + pad * 2, max_y - min_y + pad * 2)
+                    else
+                        box.Visible = false
+                    end
+                end
+            else
+                remove_skeleton(character)
+                box.Visible = false
+            end
+        else
+            box.Visible = false
+            remove_skeleton(character)
+        end
+    end
+end)
+
+--[[
+    rayfield ui elements
+]]--
+
+Tab:CreateToggle({
+    Name = "Boxes",
+    CurrentValue = ESP_BOXES,
+    Flag = "esp_boxes",
+    Callback = function(val)
+        ESP_BOXES = val
+        if not val then
+            for _, d in pairs(esp_list) do d.box.Visible = false end
+        end
+    end,
+})
+
+Tab:CreateToggle({
+    Name = "Skeletons",
+    CurrentValue = ESP_SKELETONS,
+    Flag = "esp_skeletons",
+    Callback = function(val)
+        ESP_SKELETONS = val
+        if not val then
+            for char in pairs(skeleton_list) do remove_skeleton(char) end
+        end
+    end,
+})
+
+Tab:CreateColorPicker({
+    Name = "Box Color",
+    Color = BOX_COLOR,
+    Flag = "esp_box_color",
+    Callback = function(color)
+        BOX_COLOR = color
+        for _, d in pairs(esp_list) do
+            if d.stroke then d.stroke.Color = color end
+        end
+    end,
+})
+
+Tab:CreateColorPicker({
+    Name = "Skeleton Color",
+    Color = SKEL_COLOR,
+    Flag = "esp_skel_color",
+    Callback = function(color)
+        SKEL_COLOR = color
+        for _, d in pairs(skeleton_list) do
+            for _, line in ipairs(d.lines) do line.Color = color end
+        end
+    end,
+})
+
+Tab:CreateSlider({
+    Name = "Line Thickness",
+    Range = { 1, 5 },
+    Increment = 0.5,
+    Suffix = "px",
+    CurrentValue = LINE_THICKNESS,
+    Flag = "esp_thickness",
+    Callback = function(val)
+        LINE_THICKNESS = val
+        for _, d in pairs(skeleton_list) do
+            for _, line in ipairs(d.lines) do line.Thickness = val end
+        end
+    end,
+})
+
+--[[
+    entry point
+]]--
+
+if viewmodels then
+    for _, v in ipairs(viewmodels:GetChildren()) do
+        if v:IsA("Model") then task.delay(0.1, create_esp, v) end
+    end
+    viewmodels.ChildAdded:Connect(function(v)
+        if v:IsA("Model") then task.delay(0.2, create_esp, v) end
+    end)
+    viewmodels.ChildRemoved:Connect(function(v)
+        if esp_list[v] then esp_list[v].folder:Destroy(); esp_list[v] = nil end
+        remove_skeleton(v)
+    end)
+end
